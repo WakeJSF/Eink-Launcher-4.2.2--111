@@ -45,12 +45,17 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
 import java.lang.reflect.Method;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -2042,9 +2047,20 @@ public class Launcher extends AppCompatActivity
   // =========================================================================
 
   /**
-   * 旧实现直接执行 libfillRam.so，在 Android 8.1 上会把前台 Launcher 一起杀掉，
-   * 导致桌面重启并弹出主屏幕选择器。改为系统标准 API：只清理后台进程，
-   * 显式排除自身，避免自杀；同时用可用内存差值给出结果提示。
+   * 内存清理。
+   *
+   * Android 8.0 起，ActivityManager.getRunningAppProcesses() 只返回调用者自己的进程
+   * （AMS.isGetTasksAllowed() 要求 REAL_GET_TASKS 或 privileged，普通应用拿不到全局列表），
+   * 旧实现因此永远筛不出候选包，点下去就是“0 个进程 / 0 MB”。
+   *
+   * 现在的策略：
+   * 1) 扫描 /proc 拿到全机进程快照（进程名 + RSS），用于统计真正被清掉的进程；
+   * 2) 候选包 = 快照里的应用进程 ∪ PackageManager 里的全部已安装包（兜底）；
+   *    AMS 会自行按 adj（>= SERVICE_ADJ）判定谁该被杀，活跃与常驻服务不会被误杀；
+   * 3) 逐包调用 ActivityManager.killBackgroundProcesses()；
+   * 4) 再扫一次 /proc，用消失的 PID 数与 RSS 总量给出真实结果。
+   *
+   * 全程排除自身，避免把前台桌面一起杀掉（4.2 的 libfillRam.so 就是这么崩的）。
    */
   private void cleanMemory() {
     showStatusHint(getString(R.string.clean_start), false);
@@ -2055,44 +2071,97 @@ public class Launcher extends AppCompatActivity
           final ActivityManager am =
               (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
           if (am == null) return;
+          final String self = getPackageName();
           ActivityManager.MemoryInfo before = new ActivityManager.MemoryInfo();
           am.getMemoryInfo(before);
 
-          Set<String> candidates = new HashSet<String>();
-          String self = getPackageName();
-          List<ActivityManager.RunningAppProcessInfo> processes = am.getRunningAppProcesses();
-          if (processes != null) {
-            for (ActivityManager.RunningAppProcessInfo process : processes) {
+          // ① 清理前的全机进程快照
+          Map<Integer, ProcSnapshot> beforeProcs = scanRunningProcesses();
+
+          // ② 候选包：快照里的应用进程 + 系统返回的进程列表
+          Set<String> candidates = new LinkedHashSet<String>();
+          for (ProcSnapshot snapshot : beforeProcs.values()) {
+            String pkg = snapshot.packageName();
+            if (pkg.length() > 0 && !isSelfPackage(pkg, self) && !isCleanProtected(pkg)) {
+              candidates.add(pkg);
+            }
+          }
+          List<ActivityManager.RunningAppProcessInfo> running = am.getRunningAppProcesses();
+          if (running != null) {
+            for (ActivityManager.RunningAppProcessInfo process : running) {
               if (process == null || process.processName == null) continue;
-              if (process.processName.equals(self)
-                  || process.processName.startsWith(self + ":")) continue;
               if (process.importance < ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE) {
                 continue;
               }
-              String pkg = process.processName.split(":")[0];
-              if (pkg.length() > 0 && !pkg.equals(self)) candidates.add(pkg);
+              String pkg = packageNameOf(process.processName);
+              if (pkg.length() > 0 && !isSelfPackage(pkg, self) && !isCleanProtected(pkg)) {
+                candidates.add(pkg);
+              }
             }
           }
-          int killedCount = 0;
+          // ③ 兜底：把已安装的包全部交给 AMS，由 AMS 自己判定哪些后台进程该收
+          try {
+            List<ApplicationInfo> installed = getPackageManager().getInstalledApplications(0);
+            if (installed != null) {
+              for (ApplicationInfo info : installed) {
+                if (info == null || info.packageName == null) continue;
+                if (isSelfPackage(info.packageName, self)) continue;
+                if (isCleanProtected(info.packageName)) continue;
+                candidates.add(info.packageName);
+              }
+            }
+          } catch (Throwable ignored) {
+            // 拿不到安装列表也不影响前面的流程
+          }
+
+          // ④ 逐包清理
+          int requests = 0;
           for (String pkg : candidates) {
             try {
               am.killBackgroundProcesses(pkg);
-              killedCount++;
-            } catch (Throwable ignored) {
-              // 单个包清理失败不影响其他应用
+              requests++;
+            } catch (Throwable e) {
+              Log.w("MemoryClean", "kill " + pkg + " failed: " + e.getMessage());
             }
+          }
+
+          // ⑤ 等系统回收后再统计一次
+          try {
+            Thread.sleep(900);
+          } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+          }
+          Map<Integer, ProcSnapshot> afterProcs = scanRunningProcesses();
+          int killed = 0;
+          long freedKb = 0;
+          for (Map.Entry<Integer, ProcSnapshot> entry : beforeProcs.entrySet()) {
+            if (afterProcs.containsKey(entry.getKey())) continue;
+            killed++;
+            freedKb += entry.getValue().rssKb;
           }
 
           ActivityManager.MemoryInfo after = new ActivityManager.MemoryInfo();
           am.getMemoryInfo(after);
-          long freed = Math.max(0L, after.availMem - before.availMem);
-          final int killedCountFinal = killedCount;
-          final String freedText = String.format(Locale.getDefault(), "%.1f MB",
-              freed / 1024f / 1024f);
+          long freedAvailKb = Math.max(0L, after.availMem - before.availMem) / 1024L;
+          long totalFreedKb = Math.max(freedKb, freedAvailKb);
+
+          Log.i("MemoryClean", "candidates=" + candidates.size() + " requests=" + requests
+              + " procsBefore=" + beforeProcs.size() + " procsAfter=" + afterProcs.size()
+              + " killed=" + killed + " freedKb=" + totalFreedKb);
+
+          final int killedFinal = killed;
+          final long freedFinal = totalFreedKb;
           statusHintHandler.post(new Runnable() {
             @Override
             public void run() {
-              showStatusHint(getString(R.string.clean_done, killedCountFinal, freedText), false);
+              String freedText = String.format(Locale.getDefault(), "%.1f MB", freedFinal / 1024f);
+              if (killedFinal > 0) {
+                showStatusHint(getString(R.string.clean_done, killedFinal, freedText), false);
+              } else if (freedFinal > 0) {
+                showStatusHint(getString(R.string.clean_done_mem, freedText), false);
+              } else {
+                showStatusHint(getString(R.string.clean_done_none), false);
+              }
             }
           });
         } catch (Throwable e) {
@@ -2106,6 +2175,143 @@ public class Launcher extends AppCompatActivity
         }
       }
     }, "memory-clean").start();
+  }
+
+  /** 从进程名里提取包名：只认形如 com.xxx.yyy 的名字，排除内核线程与原生服务名。 */
+  private static String packageNameOf(String processName) {
+    if (processName == null) return "";
+    String name = processName;
+    int slash = name.indexOf('/');
+    if (slash >= 0) name = name.substring(slash + 1);
+    int colon = name.indexOf(':');
+    if (colon > 0) name = name.substring(0, colon);
+    if (name.indexOf('.') < 0) return "";
+    return name;
+  }
+
+  /** 清理时要绕开的包：MTP 正在做 USB 文件传输，把它杀了会断连。 */
+  private static final String[] CLEAN_PROTECTED_PACKAGES = {"com.android.mtp"};
+
+  private static boolean isCleanProtected(String pkg) {
+    for (String item : CLEAN_PROTECTED_PACKAGES) {
+      if (item.equals(pkg)) return true;
+    }
+    return false;
+  }
+
+  private static boolean isSelfPackage(String pkg, String self) {
+    return pkg.equals(self) || pkg.startsWith(self + ":");
+  }
+
+  /** 扫描 /proc，得到 pid -> 进程信息。读不到就返回空表，不影响清理流程。 */
+  private Map<Integer, ProcSnapshot> scanRunningProcesses() {
+    Map<Integer, ProcSnapshot> result = new HashMap<Integer, ProcSnapshot>();
+    try {
+      File[] entries = new File("/proc").listFiles();
+      if (entries == null) return result;
+      int selfPid = android.os.Process.myPid();
+      for (File entry : entries) {
+        String name = entry.getName();
+        if (name == null) continue;
+        int pid;
+        try {
+          pid = Integer.parseInt(name);
+        } catch (NumberFormatException e) {
+          continue;
+        }
+        if (pid == selfPid) continue;
+        String processName = readProcessName(pid);
+        if (processName == null || processName.length() == 0) continue;
+        result.put(pid, new ProcSnapshot(processName, readProcessRssKb(pid)));
+      }
+    } catch (Throwable e) {
+      Log.w("MemoryClean", "scan /proc failed: " + e.getMessage());
+    }
+    return result;
+  }
+
+  /** 读 /proc/&lt;pid&gt;/cmdline 拿完整进程名；读不到再退回 /proc/&lt;pid&gt;/stat 的 comm。 */
+  private String readProcessName(int pid) {
+    BufferedReader reader = null;
+    try {
+      reader = new BufferedReader(new InputStreamReader(
+          new FileInputStream("/proc/" + pid + "/cmdline")));
+      String line = reader.readLine();
+      if (line != null) {
+        line = line.replace("\0", "").trim();
+        if (line.length() > 0) return line;
+      }
+    } catch (Throwable ignored) {
+      // 权限不足或进程已经退出
+    } finally {
+      closeQuietly(reader);
+      reader = null;
+    }
+    try {
+      reader = new BufferedReader(new InputStreamReader(
+          new FileInputStream("/proc/" + pid + "/stat")));
+      String line = reader.readLine();
+      if (line == null) return null;
+      int open = line.indexOf('(');
+      int close = line.lastIndexOf(')');
+      if (open < 0 || close <= open) return null;
+      return line.substring(open + 1, close);
+    } catch (Throwable ignored) {
+      return null;
+    } finally {
+      closeQuietly(reader);
+    }
+  }
+
+  /** 读 /proc/&lt;pid&gt;/status 里的 VmRSS（KB）。 */
+  private long readProcessRssKb(int pid) {
+    BufferedReader reader = null;
+    try {
+      reader = new BufferedReader(new InputStreamReader(
+          new FileInputStream("/proc/" + pid + "/status")));
+      String line;
+      while ((line = reader.readLine()) != null) {
+        if (!line.startsWith("VmRSS:")) continue;
+        String[] parts = line.trim().split("\\s+");
+        if (parts.length >= 2) {
+          try {
+            return Long.parseLong(parts[1]);
+          } catch (NumberFormatException e) {
+            return 0L;
+          }
+        }
+        return 0L;
+      }
+    } catch (Throwable ignored) {
+      // 读不到就按 0 计
+    } finally {
+      closeQuietly(reader);
+    }
+    return 0L;
+  }
+
+  private void closeQuietly(BufferedReader reader) {
+    if (reader == null) return;
+    try {
+      reader.close();
+    } catch (Throwable ignored) {
+      // ignore
+    }
+  }
+
+  /** 进程快照：进程名 + 常驻内存（KB）。 */
+  private static class ProcSnapshot {
+    final String processName;
+    final long rssKb;
+
+    ProcSnapshot(String processName, long rssKb) {
+      this.processName = processName;
+      this.rssKb = rssKb;
+    }
+
+    String packageName() {
+      return packageNameOf(processName);
+    }
   }
 
   // =========================================================================

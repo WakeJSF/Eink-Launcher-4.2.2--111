@@ -112,6 +112,8 @@
     <string name="clean_start">开始清理…</string>
     <string name="clean_error">清理出错：%s</string>
     <string name="clean_done">已清理：%1$d 个后台进程，释放 %2$s</string>
+    <string name="clean_done_mem">已清理：释放 %1$s</string>
+    <string name="clean_done_none">暂无后台进程可清理</string>
     <string name="item_settings">桌面设置</string>
     <string name="item_refresh">全刷</string>
     <string name="dock_manager_title">Dock 应用管理</string>
