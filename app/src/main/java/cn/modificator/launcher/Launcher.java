@@ -23,6 +23,7 @@ import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -711,6 +712,28 @@ public class Launcher extends AppCompatActivity
   }
 
   @Override
+  public void onIconPackChanged(String pack) {
+    // 设置页持有自己的 Config 实例，需同步回 Launcher；切换图标包后必须清空
+    // Drawable 缓存，否则缓存键命中会继续显示上一个图标包的图。
+    String name = pack == null ? "" : pack;
+    config.setIconPack(name);
+    if (name.length() > 0 && !config.isShowCustomIcon()) {
+      config.setShowCustomIcon(true);
+    }
+    iconCache.markDirty();
+    iconCache.clearIconCache();
+    refreshIcons();
+  }
+
+  @Override
+  public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                         int[] grantResults) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+    // Utils.checkStoragePermission 由 Activity 发起，结果只回到 Activity
+    Utils.handleStoragePermissionResult(requestCode, grantResults);
+  }
+
+  @Override
   public void onClockShowSecondsChanged(boolean show) {
     config.setClockShowSeconds(show);
     updateClockRefreshMode();
@@ -781,7 +804,8 @@ public class Launcher extends AppCompatActivity
   private void refreshIcons() {
     if (adapter == null || iconCache == null) return;
     if (iconCache.refreshCustomIcons(
-        getExternalCacheDir() != null, config.isShowCustomIcon())) {
+        Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState()),
+        config.isShowCustomIcon(), config.getIconPack())) {
       adapter.refreshDisplay();
     }
     // Dock 使用独立的 ImageView，不会随网格刷新，需单独重绑一次图标

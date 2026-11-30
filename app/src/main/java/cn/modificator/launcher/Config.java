@@ -35,6 +35,7 @@ public class Config {
   public static final String KEY_SCREEN_ORIENTATION = "launcherScreenOrientation";
   public static final String KEY_START_AT_BOOT = "launcherStartAtBoot";
   public static final String KEY_DOCK_APPS = "launcherDockApps";
+  public static final String KEY_ICON_PACK = "launcherIconPack";
   public static final String KEY_APP_ORDER = "launcherAppOrder";
 
   // ---- 默认值 ----
@@ -80,6 +81,7 @@ public class Config {
   private boolean hideAppsLoaded = false;
   private final List<String> dockApps = new ArrayList<>();
   private boolean dockAppsLoaded = false;
+  private String iconPack = "";
   private String appOrder = "";
 
   public Config(Context context) {
@@ -94,6 +96,8 @@ public class Config {
     this.bottomAlignIcons = prefs.getBoolean(KEY_BOTTOM_ALIGN_ICONS, DEFAULT_BOTTOM_ALIGN_ICONS);
     this.startAtBoot = prefs.getBoolean(KEY_START_AT_BOOT, DEFAULT_START_AT_BOOT);
     this.appNameLines = prefs.getInt(KEY_APP_NAME_LINES, DEFAULT_APP_NAME_LINES);
+    String savedPack = prefs.getString(KEY_ICON_PACK, "");
+    this.iconPack = savedPack == null ? "" : savedPack;
     String savedOrder = prefs.getString(KEY_APP_ORDER, "");
     this.appOrder = savedOrder == null ? "" : savedOrder;
   }
@@ -389,6 +393,17 @@ public class Config {
   public void setAppNameLines(int lines) {
     this.appNameLines = lines;
     prefs.edit().putInt(KEY_APP_NAME_LINES, lines).apply();
+  }
+
+  // ---- 图标包（存 icon/ 下的子文件夹名，空表示默认/根目录散图） ----
+
+  public String getIconPack() {
+    return iconPack;
+  }
+
+  public void setIconPack(String pack) {
+    this.iconPack = pack == null ? "" : pack;
+    prefs.edit().putString(KEY_ICON_PACK, this.iconPack).apply();
   }
 
   // ---- 排序方式 ----

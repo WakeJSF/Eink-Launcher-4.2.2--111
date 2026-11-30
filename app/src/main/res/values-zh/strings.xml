@@ -124,4 +124,10 @@
     <string name="dock_removed">已从 Dock 移出</string>
     <string name="setting_dock_manager">Dock 应用管理</string>
     <string name="dock_empty_slot">空</string>
+    <string name="icon_pack">图标包</string>
+    <string name="icon_pack_default">默认（不使用图标包）</string>
+    <string name="icon_pack_open_folder">图标目录</string>
+    <string name="icon_pack_applied">已切换图标包：</string>
+    <string name="icon_pack_applied_default">已恢复默认图标</string>
+    <string name="icon_pack_empty">未找到图标包，请在 icon 目录下创建子文件夹</string>
 </resources>

@@ -24,6 +24,10 @@ public class Utils {
   private static final DecimalFormat SIZE_FORMAT = new DecimalFormat("####.00");
   private static final double SIZE_THRESHOLD = 0.8;
 
+  /** 存储权限请求码（与设置页 REQUEST_PICK_WALLPAPER=10003 区分开） */
+  public static final int REQ_STORAGE_PERMISSION = 10004;
+  private static Runnable pendingStorageNext;
+
   private static final String[] CN_AM_PM = {
       "凌晨", "黎明", "早晨", "上午", "中午", "下午", "晚上", "深夜"
   };
@@ -109,7 +113,8 @@ public class Utils {
       };
       if (activity.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
           == PackageManager.PERMISSION_DENIED) {
-        activity.requestPermissions(permissions, 10003);
+        pendingStorageNext = next;
+        activity.requestPermissions(permissions, REQ_STORAGE_PERMISSION);
         return;
       }
     }
@@ -117,5 +122,23 @@ public class Utils {
     if (next != null) {
       next.run();
     }
+  }
+
+  /**
+   * 权限申请结果回来后执行挂起的动作。
+   * 由发起请求的 Activity（以及设置 Fragment，兼容未来改为 Fragment 发起）在
+   * onRequestPermissionsResult 中调用。
+   *
+   * @return true 表示这是本工具类发起的请求，调用方无需再处理
+   */
+  public static boolean handleStoragePermissionResult(int requestCode, int[] grantResults) {
+    if (requestCode != REQ_STORAGE_PERMISSION) return false;
+    Runnable next = pendingStorageNext;
+    pendingStorageNext = null;
+    if (next != null && grantResults != null && grantResults.length > 0
+        && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+      next.run();
+    }
+    return true;
   }
 }

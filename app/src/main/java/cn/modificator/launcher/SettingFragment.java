@@ -35,6 +35,7 @@ import androidx.annotation.NonNull;
 import cn.modificator.launcher.model.AppDataCenter;
 import cn.modificator.launcher.model.AppSortComparator;
 import cn.modificator.launcher.model.FontManager;
+import cn.modificator.launcher.model.IconCache;
 import cn.modificator.launcher.model.WifiControl;
 
 import java.io.File;
@@ -75,6 +76,7 @@ public class SettingFragment extends Fragment implements View.OnClickListener {
     void onHideDividerChanged(boolean hide);
     void onShowStatusBarChanged(boolean show);
     void onShowCustomIconChanged(boolean show);
+    void onIconPackChanged(String packName);
     void onClockShowSecondsChanged(boolean show);
     void onShowLargeClockChanged(boolean show);
     void onShowAppNameChanged(boolean show);
@@ -102,6 +104,7 @@ public class SettingFragment extends Fragment implements View.OnClickListener {
   private TextView hideDivider;
   private TextView showStatusBar;
   private TextView showCustomIcon;
+  private TextView iconPack;
   private TextView clockShowSeconds;
   private TextView showLargeClock;
   private TextView showAppName;
@@ -224,6 +227,7 @@ public class SettingFragment extends Fragment implements View.OnClickListener {
 
     showStatusBar = rootView.findViewById(R.id.showStatusBar);
     showCustomIcon = rootView.findViewById(R.id.showCustomIcon);
+    iconPack = rootView.findViewById(R.id.iconPack);
     clockShowSeconds = rootView.findViewById(R.id.clockShowSeconds);
     showLargeClock = rootView.findViewById(R.id.showLargeClock);
     showAppName = rootView.findViewById(R.id.showAppName);
@@ -252,6 +256,7 @@ public class SettingFragment extends Fragment implements View.OnClickListener {
     showStatusBar.setOnClickListener(this);
     hideDivider.setOnClickListener(this);
     showCustomIcon.setOnClickListener(this);
+    iconPack.setOnClickListener(this);
     clockShowSeconds.setOnClickListener(this);
     showLargeClock.setOnClickListener(this);
     showAppName.setOnClickListener(this);
@@ -274,6 +279,7 @@ public class SettingFragment extends Fragment implements View.OnClickListener {
     hideDivider.getPaint().setStrikeThruText(config.isHideDivider());
     hideDivider.setText(config.isHideDivider() ? "显示分隔线" : "隐藏分隔线");
     showCustomIcon.getPaint().setStrikeThruText(!config.isShowCustomIcon());
+    updateIconPackLabel();
     updateClockShowSecondsState();
     showLargeClock.getPaint().setStrikeThruText(!config.isShowLargeClock());
     showAppName.getPaint().setStrikeThruText(!config.isShowAppName());
@@ -510,6 +516,8 @@ public class SettingFragment extends Fragment implements View.OnClickListener {
       handleShowWifiName();
     } else if (id == R.id.showCustomIcon) {
       handleToggleCustomIcon();
+    } else if (id == R.id.iconPack) {
+      handleIconPack();
     } else if (id == R.id.clockShowSeconds) {
       handleToggleClockShowSeconds();
     } else if (id == R.id.showLargeClock) {
@@ -707,6 +715,90 @@ public class SettingFragment extends Fragment implements View.OnClickListener {
     }
   }
 
+  /** 图标包设置入口：先确认存储权限，再弹出选择对话框 */
+  private void handleIconPack() {
+    final Activity activity = getActivity();
+    if (activity == null) return;
+    Utils.checkStoragePermission(activity, new Runnable() {
+      @Override
+      public void run() {
+        showIconPackDialog();
+      }
+    });
+  }
+
+  /**
+   * 列出 icon/ 下的子文件夹（每个 = 一个图标包），加一个「默认」选项。
+   * 选中后写入 Config 并通过 listener 立即应用，无需重启桌面。
+   */
+  private void showIconPackDialog() {
+    final Activity activity = getActivity();
+    if (activity == null) return;
+
+    final List<File> packs = IconCache.listIconPacks();
+    final String current = config.getIconPack();
+
+    final String[] labels = new String[packs.size() + 1];
+    labels[0] = getString(R.string.icon_pack_default);
+    int checked = 0;
+    for (int i = 0; i < packs.size(); i++) {
+      labels[i + 1] = packs.get(i).getName();
+      if (packs.get(i).getName().equals(current)) {
+        checked = i + 1;
+      }
+    }
+    if (packs.isEmpty()) {
+      Toast.makeText(activity,
+          getString(R.string.icon_pack_empty) + "\n"
+              + IconCache.getIconPackRoot().getAbsolutePath(),
+          Toast.LENGTH_LONG).show();
+    }
+
+    new AlertDialog.Builder(activity)
+        .setTitle(R.string.icon_pack)
+        .setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
+          @Override
+          public void onClick(DialogInterface dialog, int which) {
+            String chosen = (which == 0) ? "" : packs.get(which - 1).getName();
+            config.setIconPack(chosen);
+            // 选了图标包但「显示自定义图标」没开时自动开启，避免选了没反应
+            if (chosen.length() > 0 && !config.isShowCustomIcon()) {
+              config.setShowCustomIcon(true);
+              showCustomIcon.getPaint().setStrikeThruText(false);
+            }
+            updateIconPackLabel();
+            if (listener != null) {
+              listener.onIconPackChanged(chosen);
+            }
+            dialog.dismiss();
+            Toast.makeText(activity,
+                which == 0 ? getString(R.string.icon_pack_applied_default)
+                           : getString(R.string.icon_pack_applied) + chosen,
+                Toast.LENGTH_SHORT).show();
+          }
+        })
+        .setNegativeButton(android.R.string.cancel, null)
+        .setNeutralButton(R.string.icon_pack_open_folder, new DialogInterface.OnClickListener() {
+          @Override
+          public void onClick(DialogInterface dialog, int which) {
+            Toast.makeText(activity, IconCache.getIconPackRoot().getAbsolutePath(),
+                Toast.LENGTH_LONG).show();
+          }
+        })
+        .show();
+  }
+
+  private void updateIconPackLabel() {
+    if (iconPack == null || config == null) return;
+    String pack = config.getIconPack();
+    if (pack == null || pack.length() == 0) {
+      iconPack.setText(getString(R.string.icon_pack));
+    } else {
+      iconPack.setText(getString(R.string.icon_pack) + "：" + pack);
+    }
+    iconPack.getPaint().setStrikeThruText(!config.isShowCustomIcon());
+  }
+
   private void handleToggleCustomIcon() {
     Utils.checkStoragePermission(getActivity(), new Runnable() {
       @Override
@@ -898,6 +990,7 @@ public class SettingFragment extends Fragment implements View.OnClickListener {
   @Override
   public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+    if (Utils.handleStoragePermissionResult(requestCode, grantResults)) return;
     if (requestCode == 10002) {
       WifiControl.reloadWifiName();
       closeSettings();
