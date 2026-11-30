@@ -134,4 +134,10 @@
     <string name="font_open_folder">Font Folder</string>
     <string name="font_applied">Font applied: </string>
     <string name="font_applied_default">Switched to system default font</string>
+    <string name="icon_pack">Icon Pack</string>
+    <string name="icon_pack_default">Default (no icon pack)</string>
+    <string name="icon_pack_open_folder">Icon Folder</string>
+    <string name="icon_pack_applied">Icon pack applied: </string>
+    <string name="icon_pack_applied_default">Switched to default icons</string>
+    <string name="icon_pack_empty">No icon pack found. Create subfolders under the icon folder.</string>
 </resources>

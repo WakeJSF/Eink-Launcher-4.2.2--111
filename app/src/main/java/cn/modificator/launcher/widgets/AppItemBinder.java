@@ -395,7 +395,9 @@ public class AppItemBinder {
     int target = Math.max(64, Math.max(view.getWidth(), view.getHeight()));
     if (target <= 64) target = 128;  // Android 4.2.2 降低默认值
 
-    String customCacheKey = componentKey + "#custom#" + file.lastModified() + "#" + target;
+    // 缓存键必须包含文件路径：不同图标包里同名/同 mtime 的图不能互相命中
+    String customCacheKey = componentKey + "#custom#" + file.getAbsolutePath()
+        + "#" + file.lastModified() + "#" + target;
     // 先查缓存：命中即返回，避免命中时也做一次 decodeFile 读尺寸（翻页时反复文件 IO）。
     Drawable cached = iconCache != null ? iconCache.getCachedIcon(customCacheKey) : null;
     if (cached != null) {
