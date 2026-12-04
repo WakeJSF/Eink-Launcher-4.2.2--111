@@ -231,16 +231,6 @@
                     android:visibility="gone" />
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/deleteFinish"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="@color/white"
-                android:clickable="true"
-                android:gravity="center"
-                android:text="@string/app_manager_finish"
-                android:textSize="18sp"
-                android:visibility="gone" />
         </FrameLayout>
     </LinearLayout>
 
@@ -259,6 +249,21 @@
         android:paddingBottom="6dp"
         android:textColor="@android:color/black"
         android:textSize="16sp"
+        android:visibility="gone" />
+
+    <!-- 应用管理模式：底部「完成」按钮，点击退出管理模式。
+         必须放在根 FrameLayout 里：旧的 footerContainer 已被整体隐藏。 -->
+    <TextView
+        android:id="@+id/deleteFinish"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_gravity="bottom"
+        android:background="@color/white"
+        android:clickable="true"
+        android:gravity="center"
+        android:text="@string/app_manager_finish"
+        android:textColor="@android:color/black"
+        android:textSize="18sp"
         android:visibility="gone" />
 
     <!-- SettingFragment 覆盖层 -->

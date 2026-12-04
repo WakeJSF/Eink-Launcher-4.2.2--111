@@ -2041,7 +2041,10 @@ public class Launcher extends AppCompatActivity
     if (getSupportFragmentManager().getBackStackEntryCount() > 0) {
       super.onBackPressed();
       config.setFontSize(config.getFontSize());
+      return;
     }
+    // 系统返回键/手势：设置页已关闭时，退出应用管理模式
+    finishManageModeIfNeeded();
   }
 
   // =========================================================================
